@@ -129,10 +129,12 @@ def fedpredict_client_torch(local_model: torch.nn.Module,
                             nt: int,
                             device="cpu",
                             s: float=1,
+                            lt: int=None,
+                            data_shift_round: int=None,
                             fc: dict[str,float]=None,
                             il: dict[str,float]=None,
                             dh: dict[str,float]=None,
-                            ps: dict[str,float]=None,
+                            data_shift_type: str=None,
                             knowledge_distillation:bool=False,
                             global_model_original_shape: list[tuple]=None,
                             return_gw_lw: bool=False,
@@ -170,6 +172,9 @@ def fedpredict_client_torch(local_model: torch.nn.Module,
             s: float, optional. Default=1. Used when Dynamic=True.
                 The similarity between the old data (i.e., the one that the local model was previously trained on) and the new
                 data.Note that s \in [0, 1].
+            lt: bool, optional. Default=False. Client's last training round.
+            data_shift_round: int, optional. Default=None.
+                The round in which a data shift was detected.
             fc: dict[str,float], optional. Default=None. Used when Dynamic=True.
                 The fraction of classes in the data that generated the global model.
                 Example:
@@ -182,10 +187,6 @@ def fedpredict_client_torch(local_model: torch.nn.Module,
                 The degree of data heterogeneity (changed from "data homogeneity" to "data heterogeneity" that generated the global model.
                 Example:
                     dh = {'global': 0.5, 'reference': 0.5}
-            ps: dict[str,float], optional. Default=None.
-                The probability of data shift.
-                Example:
-                    ps = {'global': 0.5, 'reference': 0.5}
             knowledge_distillation: bool, optional. Default=False
                 If the model has knowledge distillation, then set True, to indicate that the global model parameters have
                 to be combined with the student model
@@ -217,14 +218,18 @@ def fedpredict_client_torch(local_model: torch.nn.Module,
             raise TypeError(f"n must be an int but got {type(nt)}")
         if type(s) is not float and s != 1:
             raise TypeError(f"s must be a float but got {type(s)}")
+        if type(lt) not in [int, type(None)]:
+            raise TypeError(f"lt must be a int but got {type(logs)}")
+        if type(data_shift_round) not in [int, type(None)]:
+            raise TypeError(f"data_shift_round must be a int but got {type(logs)}")
         if type(fc) not in [dict, type(None)]:
             raise TypeError(f"fc must be a dict but got {type(fc)}")
         if type(il) not in [dict, type(None)]:
             raise TypeError(f"il must be a dict but got {type(il)}")
         if type(dh) not in [dict, type(None)]:
             raise TypeError(f"dh must be a dict but got {type(dh)}")
-        if type(ps) not in [dict, type(None)]:
-            raise TypeError(f"ps must be a dict but got {type(ps)}")
+        if type(data_shift_type) not in [str, type(None)]:
+            raise TypeError(f"data_shift_type must be a dict but got {type(data_shift_type)}")
         if type(logs) is not bool:
             raise TypeError(f"logs must be a bool but got {type(logs)}")
 
@@ -242,7 +247,7 @@ def fedpredict_client_torch(local_model: torch.nn.Module,
 
         assert t >= 0, f"t must be greater or equal than 0, but you passed {t}"
         assert (T >= t and T >= 0), f"T must be greater than t, but you passed t: {t} and T: {T}"
-        assert nt >= 0, f"nt must be greater than 0, but you passed {nt}"
+        assert nt >= 0, f"nt must be greater or equal to 0, but you passed {nt}"
         assert (s >= 0 and s <= 1), f"s must be between 0 and 1, but you passed {s}"
 
         if s == 1:
@@ -250,11 +255,10 @@ def fedpredict_client_torch(local_model: torch.nn.Module,
         elif s >= 0 and s < 1:
             version = "Version 2: FedPredict-Dynamic"
 
-        if fc is not None and il is not None and dh is not None and ps is not None:
+        if fc is not None and il is not None and dh is not None:
 
             assert s >= 0 and s <= 1 and fc["global"] >= 0 and fc["global"] <= 1 and fc["reference"] >= 0 and fc["reference"] <= 1 and il[
-                "global"] >= 0 and il["global"] <= 1 and ps["global"] >= 0 and ps["global"] <= 1 and ps[
-                       "reference"] >= 0 and ps["reference"] <= 1 and dh["global"] >= 0 and dh["global"] <= 1 and dh[
+                "global"] >= 0 and il["global"] <= 1 and ps["global"] >= 0 and ps["global"] <= 1 and dh["global"] >= 0 and dh["global"] <= 1 and dh[
                        "reference"] >= 0 and dh["reference"] <= 1, f"Metrics fc, il, dh, and ps must be between 0 and 1, but you passed {fc}, {il}, {dh}, and {ps}"
 
             version = "Version 3: MultiFedPredict"
@@ -263,17 +267,19 @@ def fedpredict_client_torch(local_model: torch.nn.Module,
             logger.info(f"Using {version}")
 
         combined_local_model, lw, gw = fedpredict_client_versions_torch(local_model=local_model,
-                                                                global_model=global_model,
-                                                                t=t,
-                                                                T=T,
-                                                                nt=nt,
-                                                                s=s,
-                                                                fc=fc,
-                                                                il=il,
-                                                                dh=dh,
-                                                                ps=ps,
-                                                                knowledge_distillation=knowledge_distillation,
-                                                                logs=logs)
+                                                                        global_model=global_model,
+                                                                        t=t,
+                                                                        T=T,
+                                                                        nt=nt,
+                                                                        s=s,
+                                                                        lt=lt,
+                                                                        data_shift_round=data_shift_round,
+                                                                        fc=fc,
+                                                                        il=il,
+                                                                        dh=dh,
+                                                                        data_shift_type=data_shift_type,
+                                                                        knowledge_distillation=knowledge_distillation,
+                                                                        logs=logs)
 
         if return_gw_lw:
             return combined_local_model.to(device), gw, lw
@@ -291,10 +297,12 @@ def fedpredict_client_versions_torch(local_model: torch.nn.Module,
                                      T: int,
                                      nt: int,
                                      s: float,
+                                     lt: int = None,
+                                     data_shift_round: int = None,
                                      fc: dict[str, float] = None,
                                      il: dict[str, float] = None,
                                      dh: dict[str, float] = None,
-                                     ps: dict[str, float] = None,
+                                     data_shift_type: str = None,
                                      knowledge_distillation=False,
                                      logs: bool = False) -> torch.nn.Module:
 
@@ -309,7 +317,7 @@ def fedpredict_client_versions_torch(local_model: torch.nn.Module,
         #         number_of_layers_global_model, number_of_layers_local_model))
 
         local_model, lw, gw = fedpredict_dynamic_combine_models(global_model, local_model, t, T, nt, M_global,
-                                                        s, fc, il, dh, ps, logs)
+                                                                s, lt, data_shift_round, fc, il, dh, data_shift_type, logs)
 
         return local_model, lw, gw
 
@@ -364,10 +372,10 @@ def decompress_global_parameters(compressed_global_model_parameters: List[NDArra
         logger.critical("""Error on line {} {} {}""".format(sys.exc_info()[-1].tb_lineno, type(e).__name__, e))
 
 
-def fedpredict_dynamic_combine_models(global_parameters, model, t, T, nt, M, s, fc, il, dh, ps, logs=False):
+def fedpredict_dynamic_combine_models(global_parameters, model, t, T, nt, M, s, lt, data_shift_round, fc, il, dh, data_shift_type, logs=False):
     try:
 
-        lw, gw = fedpredict_dynamic_core(t, T, nt, s, fc, il, dh, ps, logs)
+        lw, gw = fedpredict_dynamic_core(t, T, nt, s, lt, data_shift_round, fc, il, dh, data_shift_type, logs)
         count = 0
         # logger.info(f"m: {M} layers {len([i for i in model.parameters()])}")
         for new_param, old_param in zip(global_parameters.parameters(), model.parameters()):

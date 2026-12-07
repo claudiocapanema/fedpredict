@@ -300,29 +300,36 @@ def per(lt, parameters):
         logger.critical("""Error on line {} {} {}""".format(sys.exc_info()[-1].tb_lineno, type(e).__name__, e))
 
 
-def fedpredict_dynamic_core(t, T, nt, s=1, fc=None, il=None, dh=None, ps=None, logs=False):
+def fedpredict_dynamic_core(t, T, nt, s=1, lt=None, data_shift_round=None, fc=None, il=None, dh=None, data_shift_type=None, logs=False):
     try:
         s = float(np.round(s, 1))
 
-        if nt == 0:
+        if nt == 0: # Client trained in the current round
             global_model_weight = 0
-        elif nt == t:
+        elif nt == t: # Client never trained
             global_model_weight = 1
 
-        if nt > 0:
+        elif nt > 0:
             update_level = 1 / nt
             evolution_level = t / int(T)
             eq1 = (-update_level - evolution_level) * s
             eq2 = round(np.exp(eq1), 6)
             global_model_weight = eq2
 
-        if fc is not None and il is not None and dh is not None and ps is not None:
-            if (fc["global"] > fc["reference"] and il["global"] < il["reference"] and dh["global"] < dh[
-                "reference"]) and (nt > 0 and ps["global"] > ps["reference"]):
-                global_model_weight = 1
+           # # bom para concept drift 0.1
+            if lt is not None and data_shift_round is not None and data_shift_type is not None and dh is not None:
+                if (nt > 0 and lt < data_shift_round and dh["global"] < dh["reference"] and data_shift_type in ["CONCEPT_DRIFT", "LABEL_SHIFT", "COMBINED_SHIFT"] ):
+                    global_model_weight = 1
+                # elif (nt > 0 and lt < data_shift_round and data_shift_type in ["CONCEPT_DRIFT", "COMBINED_SHIFT"]):
+                #     global_model_weight = 1
 
-                logger.info("usou")
-                raise Exception(f"usou: {fc} {il} {dh} {ps}")
+        # # ok para concept drift 10.0
+        # if lt is not None and data_shift_round is not None and data_shift_type is not None and dh is not None:
+        #     if (nt > 0 and lt < data_shift_round and dh["global"] < dh["reference"]
+        #             and data_shift_type!="NO_SHIFT"):
+        #         global_model_weight = 1
+        #     elif (nt > 0 and lt < data_shift_round and data_shift_type=="CONCEPT_DRIFT"):
+        #         global_model_weight = 1
 
         local_model_weights = 1 - global_model_weight
 
